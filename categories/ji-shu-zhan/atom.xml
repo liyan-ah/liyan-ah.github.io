@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="zh-CN">
+    <title>李岩的博客 - 技术栈</title>
+    <subtitle>努力做个程序员</subtitle>
+    <link rel="self" type="application/atom+xml" href="https://liyan-ah.github.io/categories/ji-shu-zhan/atom.xml"/>
+    <link rel="alternate" type="text/html" href="https://liyan-ah.github.io"/>
+    <generator uri="https://www.getzola.org/">Zola</generator>
+    <updated>2026-12-04T17:10:40+08:00</updated>
+    <id>https://liyan-ah.github.io/categories/ji-shu-zhan/atom.xml</id>
+    <entry xml:lang="zh-CN">
+        <title>形式化证明在工程中的使用——一种 Rust 语言的示例</title>
+        <published>2026-12-04T17:10:40+08:00</published>
+        <updated>2026-12-04T17:10:40+08:00</updated>
+        
+        <author>
+          <name>李岩</name>
+        </author>
+        
+        <link rel="alternate" type="text/html" href="https://liyan-ah.github.io/rust-formal-proof/"/>
+        <id>https://liyan-ah.github.io/rust-formal-proof/</id>
+        
+        <content type="html" xml:base="https://liyan-ah.github.io/rust-formal-proof/">&lt;p&gt;随着黎曼猜想、哥德巴赫猜想在 AI 的辅助下取得了较多的较大的进展，「形式化证明」一词开始走入人们的视野中。形式化证明是用数学的思想，采用程序来
+对给定的命题进行证明的过程&lt;sup class=&quot;footnote-reference&quot;&gt;&lt;a href=&quot;#1&quot;&gt;1&lt;/a&gt;&lt;/sup&gt;。近些形式化证明正在数学领域发挥着越来越重要的作用，俨然是数学领域的 C 语言了。&lt;/p&gt;
+&lt;p&gt;把目光放回到工程领域，形式化证明也有实践，并且取得有长足的进展。比如，笔者近些年主要使用的 Rust 语言就存在 &lt;a rel=&quot;noopener nofollow noreferrer external&quot; target=&quot;_blank&quot; href=&quot;https://github.com/model-checking/kani&quot;&gt;kani&lt;/a&gt; 以及 &lt;a rel=&quot;noopener nofollow noreferrer external&quot; target=&quot;_blank&quot; href=&quot;https://github.com/verus-lang/verus&quot;&gt;verus&lt;/a&gt; 工具可以使用。笔者最近将 kani 运用在了项目中，这里做下总结。&lt;/p&gt;
+&lt;h2 id=&quot;ru-he-shi-yong-kani-jin-xing-zheng-ming&quot;&gt;如何使用 kani 进行证明&lt;/h2&gt;
+&lt;p&gt;kani 的使用非常简单。如下是一段 kani 的示例，贴一下便于有个直观的理解。可以看到，kani 的证明过程是非常的工程化的，即使是类似笔者这样对形式化证明不了解的人，也基本能够做到“望文生义”，理解证明过程。&lt;/p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;rust&quot;&gt;// 现有的外部代码（完全不需要做任何修改）
+pub mod legacy {
+    pub const MAX_LIMIT: u32 = 100;
+
+    pub fn compute_bonus(base: u32) -&amp;gt; u32 {
+        if base &amp;gt; MAX_LIMIT {
+            MAX_LIMIT
+        } else {
+            base + 10
+        }
+    }
+}
+
+// Kani 验证模块（非侵入式）
+#[cfg(kani)]
+mod kani_proofs {
+    // 直接导入外部定义的常量和函数
+    use super::legacy::{compute_bonus, MAX_LIMIT};
+
+    #[kani::proof]
+    fn verify_external_compute_bonus() {
+        // 生成任意 u32 输入
+        let input: u32 = kani::any();
+
+        // 直接调用外部函数
+        let output = compute_bonus(input);
+
+        // 直接使用外部常量进行断言
+        assert!(output &amp;lt;= MAX_LIMIT + 10);
+
+        if input &amp;lt;= MAX_LIMIT {
+            assert!(output &amp;gt; input);
+        }
+    }
+}
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;作为对比，将上述的证明使用 Lean 4 表述下，则要陌生很多。&lt;/p&gt;
+&lt;pre&gt;&lt;code data-lang=&quot;lean&quot;&gt;-- 1. 外部（前置）已定义的常量与函数
+-- 这里使用自然数 Nat（或定宽整数 UInt32，为了直观展示算术推导，先用 Nat，文末附 UInt32 说明）
+def MAX_LIMIT : Nat := 100
+
+def compute_bonus (base : Nat) : Nat :=
+  if base &amp;gt; MAX_LIMIT then
+    MAX_LIMIT
+  else
+    base + 10
+
+-- ==========================================
+-- 2. 形式化证明部分（对应 Kani 的 assert 和 Verus 的 ensures）
+-- ==========================================
+
+-- 定理 1：证明无论输入什么值，返回值永远 &amp;lt;= MAX_LIMIT + 10
+theorem bonus_upper_bound (x : Nat) : compute_bonus x ≤ MAX_LIMIT + 10 := by
+  -- 展开函数和常量的定义
+  unfold compute_bonus MAX_LIMIT
+  -- 针对 if-else 条件进行分类讨论 (h : x &amp;gt; 100 或 h : ¬ x &amp;gt; 100)
+  split
+  · -- 分支 1: x &amp;gt; 100，此时结果为 100，目标变为证明 100 ≤ 100 + 10
+    omega -- Lean 4 内置的线性算术自动求解器，一键证毕
+  · -- 分支 2: ¬ (x &amp;gt; 100)，即 x ≤ 100，目标变为证明 x + 10 ≤ 100 + 10
+    omega
+
+-- 定理 2：证明如果输入 &amp;lt;= MAX_LIMIT，结果一定严格大于输入
+theorem bonus_strictly_greater (x : Nat) (h : x ≤ MAX_LIMIT) : compute_bonus x &amp;gt; x := by
+  unfold compute_bonus MAX_LIMIT at *
+  split
+  · -- 分支 1: x &amp;gt; 100，这与前提 h : x ≤ 100 矛盾
+    omega -- omega 自动发现前提矛盾并完成证明
+  · -- 分支 2: x ≤ 100，此时结果为 x + 10，目标变为证明 x + 10 &amp;gt; x
+    omega
+
+&lt;/code&gt;&lt;/pre&gt;
+&lt;h2 id=&quot;ke-yi-jie-jue-shen-me-wen-ti&quot;&gt;可以解决什么问题&lt;/h2&gt;
+&lt;p&gt;首先，这难免是一个手里有了锤子，看什么都要砸两下的实践。但是在 AI 时代，这样砸两下还是很有意思的。抛开实现的复杂度问题（这些在 AI 时代都不再是决定性因素了），首先 kani 的使用并不会给工程带来任何运行时的性能损耗——这就意味着 kani 的引入对于工程来说是没有任何运行时成本的。其次，就笔者的实践来看，工程领域有两个比较头疼的问题：内存管理及策略的维护。内存管理比较好理解，每个系统在进行迭代时，往往最终都面临着开发效率与运行性能之间的取舍，这里的取舍中很重要的一部分就是内存管理的问题。比如，很多系统的 Alpha 版本会使用 Python 来做快速的迭代，但是后期都要考虑调整为 Golang 或者 C++、Rust。策略维护则一般不会直接被感知到，但是仔细想想也是可以理解的。尽管算法被人为的从工程里剥离开了，但是工程里还是需要很多的状态管理的，这包括：Response 状态码的映射、内部状态机的轮转、记录/文档生命周期的判断。凡此种种，工程毕竟是由 IF/ELSE 种种判断条件来驱动的，这些策略都是不可避免的。笔者的项目中采用 Rust 语言，这就意味着项目里基本不会存在悬垂指针或者缓冲区溢出之类的内存安全问题（尽管仍可能存在内存泄漏），但是对于策略的管理和判断是束手无策的——这正是期望使用形式化证明来补齐的一个内容。&lt;/p&gt;
+&lt;p&gt;引入的原因也比较好理解。对一些完全的策略判断、状态轮转的过程添加更加完备的检查。这些检查如果通过单测来覆盖的话，涉及到的用例空间会特别大：单测往往是构造边界条件，通过一个或多个测试参数的输入，来说明在边界条件下代码是安全的，但是很难说明所有的条件下都是安全的——而证明所有的场景下，「命题」是成立的正是形式化证明的强项。将验证的思路从构造边界条件、用单测来说明特例转变到构造「命题」、用证明来说明命题的成立，这是非常关键的。正如面对内存回收，从 C/C++ 的手动释放（也有智能指针了）到 Python/Java/Go 的垃圾回收，其主要的思路还是“找到没人使用的内存，然后回收”，而 Rust 语言的思路则是“内存没有所有者时就会被回收”——笔者认为这里的内存回收思路的转变和使用形式化证明而非单测进行证明有异曲同工之妙。&lt;/p&gt;
+&lt;p&gt;那么，kani 可以如何被引入到工程中？或者说，哪部分应当使用形式化证明来做一个加固，哪部分一定不能变更？&lt;/p&gt;
+&lt;p&gt;这就体现出 kani 的优点了，kani 可以在&lt;code&gt;#[kani::proof]&lt;/code&gt;宏直接引用外部的函数、定义，然后展开证明。对比来看，verus 则需要在&lt;code&gt;verus!&lt;/code&gt;宏中做一些规范性声明，这就意味着，同时还需要维护 verus 工程中需要保证规范性声明和实际使用的值是相同的，这即使对于 AI 来说，也要添加很多的工作量。对此，笔者的实践是，可以在策略模块中，直接引入&lt;code&gt;proof.rs&lt;/code&gt;，并且在其中使用 kani 进行证明。添加的 kani 的证明是不会编译到最终的编译产物的，通过&lt;code&gt;cargo kani&lt;/code&gt;来触发证明的运行——就像&lt;code&gt;cargo test&lt;/code&gt;一样。此外，结合笔者的实践来看，适合形式化证明覆盖的场景如下：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;契约性。需要强校验的状态、过程，需要使用形式化证明来强制确保状态按照预期实现。这是比注释更严格、比单测覆盖更全面的手段。&lt;/li&gt;
+&lt;li&gt;多副本性。目标的策略/状态流转，在多个模块、地方均会调用，如果出错影响面较广。&lt;/li&gt;
+&lt;li&gt;工程满足。工程中的很多处理毕竟是不适合使用形式化证明来处理的，比如文件读取、数据库读写等。使用形式化证明覆盖的应当是较为直接的策略判断。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;最后，下述为 verus 的证明过程。对比 kani 来看，是需要引入额外的工作量的。从工程变更来看，kani 引入的变更工作量要小些。&lt;/p&gt;
+&lt;pre&gt;&lt;code&gt;use vstd::prelude::*;
+
+// 1. 现有的外部普通 Rust 代码（不在 verus! 宏内部）
+pub mod legacy {
+    pub const MAX_LIMIT: u32 = 100;
+
+    pub fn compute_bonus(base: u32) -&amp;gt; u32 {
+        if base &amp;gt; MAX_LIMIT {
+            MAX_LIMIT
+        } else {
+            base + 10
+        }
+    }
+}
+
+// 2. Verus 验证代码
+verus! {
+
+// 【关键步骤 A】引入外部常量，并赋予其 spec（规范）层面的值
+pub assume_specification[ legacy::MAX_LIMIT ] () -&amp;gt; (res: u32)
+    ensures res == 100;
+
+// 【关键步骤 B】为外部已存在的函数补写规范契约（信任边界）
+// 注意：Verus 不会去检查 legacy::compute_bonus 的函数体，而是直接信任 ensures！
+pub assume_specification[ legacy::compute_bonus ] (base: u32) -&amp;gt; (res: u32)
+    ensures
+        base &amp;gt; 100 ==&amp;gt; res == 100,
+        base &amp;lt;= 100 ==&amp;gt; res == base + 10,
+;
+
+// 3. 在验证函数中，现在可以安全地调用外部函数和常量了
+fn verify_using_external(x: u32) -&amp;gt; (result: u32)
+    ensures
+        result &amp;lt;= legacy::MAX_LIMIT + 10,
+        x &amp;lt;= legacy::MAX_LIMIT ==&amp;gt; result &amp;gt; x,
+{
+    // 调用外部函数
+    let res = legacy::compute_bonus(x);
+    res
+}
+
+} // verus!
+
+fn main() {}
+
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;以上，周末愉快～&lt;/p&gt;
+&lt;hr /&gt;
+&lt;div class=&quot;footnote-definition&quot; id=&quot;1&quot;&gt;&lt;sup class=&quot;footnote-definition-label&quot;&gt;1&lt;/sup&gt;
+&lt;p&gt;具体还是参照 &lt;a rel=&quot;noopener nofollow noreferrer external&quot; target=&quot;_blank&quot; href=&quot;https://baike.baidu.com/item/%E5%BD%A2%E5%BC%8F%E5%8C%96%E8%AF%81%E6%98%8E/69839525&quot;&gt;百度百科/形式化证明&lt;/a&gt; 来理解吧，有条件的话，可以通过 &lt;a rel=&quot;noopener nofollow noreferrer external&quot; target=&quot;_blank&quot; href=&quot;https://zh.wikipedia.org/wiki/Lean&quot;&gt;wiki/Lean&lt;/a&gt; 直观的看下其中的过程。如果对形式化证明感兴趣，可以通过 &lt;a rel=&quot;noopener nofollow noreferrer external&quot; target=&quot;_blank&quot; href=&quot;https://lean-lang.org/&quot;&gt;Lean 4&lt;/a&gt; 语言来实践下。&lt;/p&gt;
+&lt;/div&gt;
+</content>
+        
+    </entry>
+    <entry xml:lang="zh-CN">
+        <title>从 DataBase 到 Datafusion</title>
+        <published>2026-03-02T11:50:22+08:00</published>
+        <updated>2026-03-02T11:50:22+08:00</updated>
+        
+        <author>
+          <name>李岩</name>
+        </author>
+        
+        <link rel="alternate" type="text/html" href="https://liyan-ah.github.io/datafusion-learning-0/"/>
+        <id>https://liyan-ah.github.io/datafusion-learning-0/</id>
+        
+        <content type="html" xml:base="https://liyan-ah.github.io/datafusion-learning-0/">&lt;blockquote&gt;
+&lt;p&gt;开始搞存储了，项目中用到的很多基础知识还是欠缺的。期望通过这个系列的博客来总结下。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;h2 id=&quot;cong-database-dao-datafusion&quot;&gt;从 DataBase 到 Datafusion&lt;/h2&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Datafusion 是干什么的
+在 DataBase 的生态中，Datafusion 处于什么位置&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;h2 id=&quot;he-xin-gai-nian-jie-shao&quot;&gt;核心概念介绍&lt;/h2&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Vibe Coding 时代，理解概念至关重要。相对应的，古法编程中的 Coding 重要性持续走低。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;h2 id=&quot;shi-yong-shi-li&quot;&gt;使用示例&lt;/h2&gt;
+&lt;blockquote&gt;
+&lt;p&gt;结合示例来至关的使用 Datafusion。提供 MVP 的项目使用示例。&lt;/p&gt;
+&lt;/blockquote&gt;
+</content>
+        
+    </entry>
+</feed>
